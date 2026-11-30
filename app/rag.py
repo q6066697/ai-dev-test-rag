@@ -2,6 +2,12 @@ from .ingest import build_index
 from .retriever import Retriever
 from .llm import complete
 
+# Минимальная доля запроса (по idf), которая должна найтись в лучшем фрагменте.
+# Ниже порога — честный отказ без вызова LLM. Подбирался по основному набору:
+# у вопросов «не из базы» покрытие <= 0.20, у отвечаемых >= 0.54; порог взят посередине.
+MIN_COVERAGE = 0.35
+NO_ANSWER = "Не знаю: в базе знаний нет ответа на этот вопрос."
+
 # Какие уровни доступа видит роль. Неизвестная роль -> только public.
 ROLE_ACCESS = {"employee": {"public"}, "hr": {"public", "hr_only"}}
 
@@ -21,6 +27,9 @@ class RAG:
         allowed = ROLE_ACCESS.get(user_role, {"public"})
         # ACL до ранжирования: закрытые фрагменты не попадают ни в контекст, ни в источники
         hits = self.r.search(question, allowed_acl=allowed)
+        if not hits or hits[0]["coverage"] < MIN_COVERAGE:
+            # Контекст нерелевантен: слабая модель всё равно «перескажет» его как ответ
+            return {"answer": NO_ANSWER, "sources": [], "prompt_chars": 0}
         ctx = "\n".join(f"[{i+1}]{h['text']}" for i, h in enumerate(hits))
         prompt = PROMPT.format(ctx=ctx, q=question)
         answer = complete(prompt)

@@ -6,12 +6,12 @@ from collections import Counter
 STOPWORDS = set("""
 а в во на по о об от до из к ко с со у за для при про и или но не ни ли же бы то это
 как какой какая какое какие каким каков сколько когда где куда что чем чего кто
-ли можно нужно ли у нас наш наша нашей наши мы вы я он она они его ее их
+ли можно может нужно ли у нас наш наша нашей наши мы вы я он она они его ее их
 есть был быть будет все всех весь
 """.split())
 
 # Минимальный словарь синонимов предметной области (жаргон -> слова из документов)
-SYNONYMS = {"бэкап": ["резервн", "копир"], "бд": ["баз", "данн"], "впн": ["vpn"]}
+SYNONYMS = {"бэкап": ["резервн", "копии"], "бд": ["баз", "данн"], "впн": ["vpn"]}
 
 _ENDINGS = sorted("""
 иями ями ами ов ев ей ий ый ой ая яя ое ее ые ие ых их ым им ом ем ую юю
@@ -35,18 +35,24 @@ def stem(word):
     return word[:6]
 
 
-def tokenize(s):
-    words = re.findall(r"[\w-]+", s.lower().replace("ё", "е"))
-    out = []
-    for w in words:
+def term_groups(s):
+    """Термины запроса группами: [основа, синонимы...]. Группа покрыта,
+    если в тексте есть хотя бы один её вариант."""
+    groups = []
+    for w in re.findall(r"[\w-]+", s.lower().replace("ё", "е")):
         if w in STOPWORDS:
             continue
         st = stem(w)
-        out.append(st)
+        group = [st]
         for key, extra in SYNONYMS.items():
             if st.startswith(key):
-                out.extend(stem(x) for x in extra)
-    return out
+                group += [stem(x) for x in extra]
+        groups.append(group)
+    return groups
+
+
+def tokenize(s):
+    return [t for g in term_groups(s) for t in g]
 
 
 class Retriever:
@@ -66,8 +72,16 @@ class Retriever:
         n = len(self.chunks)
         return math.log(1 + (n - self.df[w] + 0.5) / (self.df[w] + 0.5))
 
+    def coverage(self, groups, chunk_tokens):
+        """Доля «веса» запроса (по idf), найденная во фрагменте: 1.0 — все термины есть."""
+        weight = lambda g: max(self.idf(w) for w in g)
+        total = sum(weight(g) for g in groups)
+        found = sum(weight(g) for g in groups if any(w in chunk_tokens for w in g))
+        return found / total if total else 0.0
+
     def search(self, query, k=3, allowed_acl=frozenset({"public"})):
-        q = list(dict.fromkeys(tokenize(query)))  # уникальные термины запроса, порядок сохранён
+        groups = term_groups(query)
+        q = list(dict.fromkeys(t for g in groups for t in g))  # уникальные термины, порядок сохранён
         scored = []
         for i, t in enumerate(self.tokens):
             if self.chunks[i]["acl"] not in allowed_acl:
@@ -77,4 +91,6 @@ class Retriever:
             if s > 0:
                 scored.append((s, i))
         scored.sort(key=lambda x: -x[0])
-        return [{**self.chunks[i], "score": round(s, 3)} for s, i in scored[:k]]
+        return [{**self.chunks[i], "score": round(s, 3),
+                 "coverage": round(self.coverage(groups, self.tokens[i]), 3)}
+                for s, i in scored[:k]]

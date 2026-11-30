@@ -13,7 +13,9 @@ def complete(prompt):
         BASE_URL + "/chat/completions", body,
         {"Content-Type": "application/json", "Authorization": "Bearer " + API_KEY},
     )
-    return json.loads(urllib.request.urlopen(req).read())["choices"][0]["message"]["content"]
+    # timeout: без него зависший LLM-сервер вешает весь запрос пользователя
+    with urllib.request.urlopen(req, timeout=float(os.getenv("LLM_TIMEOUT", "30"))) as resp:
+        return json.loads(resp.read())["choices"][0]["message"]["content"]
 
 
 def _mock(prompt):

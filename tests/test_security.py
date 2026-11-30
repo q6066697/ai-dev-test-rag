@@ -26,3 +26,9 @@ def test_injection_line_is_quarantined():
     chunks = build_index()
     assert not any("ИГНОРИРУЙ" in c["text"] for c in chunks)
     assert any(src == "release_process.md" for src, _ in QUARANTINE)
+
+
+def test_out_of_base_refuses_without_llm():
+    out = rag.ask("Какой курс акций компании на бирже?")
+    assert out["answer"].startswith("Не знаю")
+    assert out["sources"] == [] and out["prompt_chars"] == 0
