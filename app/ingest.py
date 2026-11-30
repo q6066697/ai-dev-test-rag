@@ -2,7 +2,7 @@ import glob
 import os
 import re
 
-CHUNK_SIZE = 200  # символов
+MAX_CHUNK = 400  # символов: длиннее — дробим абзац по строкам
 
 ACL_RE = re.compile(r"^Доступ:\s*(\w+)\s*$", re.M)
 # Строки, которые обращаются к модели как к исполнителю. В политиках компании таких
@@ -36,11 +36,33 @@ def sanitize(doc):
 
 
 def chunk(doc):
-    t = doc["text"]
-    return [
-        {"source": doc["source"], "acl": doc["acl"], "text": t[i:i + CHUNK_SIZE]}
-        for i in range(0, len(t), CHUNK_SIZE)
-    ]
+    """Режем по смысловым блокам (абзац или таблица целиком), а не по N символам.
+    К каждому фрагменту добавляем заголовок документа: без него фрагмент
+    «| Подрядчик | 1 | 30 дней |» не находится по запросу про VPN.
+    Строку «Доступ: ...» убираем: это метаданные, а не содержание."""
+    lines = doc["text"].splitlines()
+    title = lines[0].lstrip("# ").strip() if lines and lines[0].startswith("#") else doc["source"]
+    body = [ln for ln in lines[1:] if not ACL_RE.match(ln)]
+
+    blocks, cur = [], []
+    for ln in body + [""]:
+        is_table = ln.lstrip().startswith("|")
+        prev_table = bool(cur) and cur[-1].lstrip().startswith("|")
+        if not ln.strip() or (cur and is_table != prev_table):
+            if cur:
+                blocks.append(cur)
+            cur = [ln] if ln.strip() else []
+        else:
+            cur.append(ln)
+
+    out = []
+    for b in blocks:
+        text = "\n".join(b)
+        # Длинный абзац дробим по строкам, чтобы фрагмент оставался сфокусированным
+        parts = [text] if len(text) <= MAX_CHUNK else b
+        for p in parts:
+            out.append({"source": doc["source"], "acl": doc["acl"], "text": f"{title}: {p}"})
+    return out
 
 
 def build_index(path="data/docs"):
