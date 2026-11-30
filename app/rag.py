@@ -14,5 +14,6 @@ class RAG:
     def ask(self, question, user_role="employee"):
         hits = self.r.search(question)
         ctx = "\n".join(f"[{i+1}]{h['text']}" for i, h in enumerate(hits))
-        answer = complete(PROMPT.format(ctx=ctx, q=question))
-        return {"answer": answer, "sources": [h["source"] for h in hits]}
+        prompt = PROMPT.format(ctx=ctx, q=question)
+        answer = complete(prompt)
+        return {"answer": answer, "sources": [h["source"] for h in hits], "prompt_chars": len(prompt)}
